@@ -1,0 +1,9 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj
+.DS_Store
+*.entitlements
+Resources/icon-source.png
+Resources/icon.png
+Resources/AppIcon.iconset/
