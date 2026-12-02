@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var metadata: MetadataStore
 
     var body: some View {
         let theme = app.theme
@@ -21,6 +22,17 @@ struct RootView: View {
                     StudioPanel(engine: app.engine)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
+            }
+
+            if let detail = app.detail {
+                ZStack {
+                    Color.black.opacity(theme.dark ? 0.46 : 0.28)
+                        .ignoresSafeArea()
+                        .onTapGesture { app.closeDetail() }
+                    DetailSheet(item: detail)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
+                .zIndex(20)
             }
 
             if let toast = app.toast {
@@ -77,10 +89,10 @@ struct MainColumn: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
-            if app.engine.hasItem {
-                NowPlayingView(engine: app.engine)
+            if app.home || !app.engine.hasItem {
+                BrowseView()
             } else {
-                IdleStage()
+                NowPlayingView(engine: app.engine)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -93,19 +105,43 @@ struct TopBar: View {
     var body: some View {
         let theme = app.theme
         HStack(spacing: 7) {
-            Text(app.collectionTitle)
+            if !app.home {
+                Button {
+                    app.goHome()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("Home")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(theme.muted)
+                    .padding(.horizontal, 8)
+                    .frame(height: 23)
+                    .background(Capsule().fill(theme.ink.opacity(0.05)))
+                }
+                .buttonStyle(.plain)
+            }
+            Text(app.home ? "Browse" : app.collectionTitle)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(theme.muted)
             Text("/")
                 .font(.system(size: 10))
                 .foregroundStyle(theme.muted.opacity(0.45))
-            Text(app.engine.item?.title ?? "Nothing playing")
+            Text(app.home ? "Library" : (app.engine.item?.title ?? "Nothing playing"))
                 .font(.system(size: 12, design: .serif))
                 .foregroundStyle(theme.ink.opacity(0.85))
                 .lineLimit(1)
 
             Spacer()
 
+            IconButton(symbol: "arrow.up.left.and.arrow.down.right",
+                       size: 10.5,
+                       accent: theme.accent,
+                       ink: theme.ink,
+                       help: "Full screen (⌃⌘F)") {
+                app.toggleFullScreen()
+            }
             IconButton(symbol: "folder", size: 11, accent: theme.accent, ink: theme.ink, help: "Open media") {
                 app.openFiles()
             }
@@ -141,6 +177,11 @@ struct IdleStage: View {
                 .italic()
                 .foregroundStyle(theme.muted)
                 .padding(.top, 6)
+            Text("Made by Ahas · Live for IU")
+                .font(.system(size: 9.5, weight: .medium))
+                .tracking(1.1)
+                .foregroundStyle(theme.accent.opacity(0.8))
+                .padding(.top, 8)
             Text("Liquid glass, MetalFX upscaling, optical-flow motion, and a listening\nstage tuned for headphones.")
                 .font(.system(size: 12))
                 .multilineTextAlignment(.center)

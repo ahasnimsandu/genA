@@ -3,6 +3,7 @@ import SwiftUI
 
 struct NowPlayingView: View {
     @EnvironmentObject var app: AppModel
+    @EnvironmentObject var metadata: MetadataStore
     @ObservedObject var engine: MediaEngine
 
     var body: some View {
@@ -55,7 +56,7 @@ struct NowPlayingView: View {
                         .frame(width: width, height: height)
                         .background(Color.black)
                 } else {
-                    ArtworkView(item: item, corner: 14)
+                    ArtworkView(item: item, corner: 14, override: metadata.poster(for: item))
                         .frame(width: width, height: height)
                 }
             }
@@ -64,6 +65,43 @@ struct NowPlayingView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(theme.ink.opacity(0.08), lineWidth: 1)
             )
+            .overlay {
+                if let item, item.kind == .video, !engine.preparing {
+                    PlaybackInputSurface(
+                        onScroll: { dx, dy in
+                            if abs(dx) > abs(dy) {
+                                engine.skip(by: Double(dx) * 0.12)
+                            } else if abs(dy) > 0.01 {
+                                engine.volume = min(1, max(0, engine.volume + Double(dy) * 0.003))
+                            }
+                        },
+                        onDoubleClick: { app.toggleFullScreen() }
+                    )
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+            }
+            .overlay {
+                if engine.preparing {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.black.opacity(0.62))
+                        VStack(spacing: 10) {
+                            ProgressView()
+                                .controlSize(.large)
+                                .tint(.white)
+                            Text("Preparing \(engine.item.map { metadata.displayTitle($0) } ?? "media")…")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                            Text("Converting this format for playback")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.white.opacity(0.65))
+                        }
+                        .padding(18)
+                    }
+                }
+            }
             .shadow(color: theme.shadow, radius: 30, x: 0, y: 18)
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: engine.item?.id)
@@ -71,7 +109,7 @@ struct NowPlayingView: View {
 
     private func meta(_ theme: Theme) -> some View {
         VStack(spacing: 9) {
-            Text(engine.item?.title ?? "")
+            Text(engine.item.map { metadata.displayTitle($0) } ?? "")
                 .font(.system(size: 34, weight: .regular, design: .serif))
                 .foregroundStyle(theme.ink)
                 .lineLimit(2)
@@ -79,7 +117,7 @@ struct NowPlayingView: View {
                 .frame(maxWidth: 700)
 
             HStack(spacing: 7) {
-                Text((engine.item?.artist ?? "").uppercased())
+                Text((engine.item.map { metadata.displayArtist($0) } ?? "").uppercased())
                     .font(.system(size: 9, weight: .semibold))
                     .tracking(1.6)
                     .foregroundStyle(theme.muted)
@@ -102,6 +140,12 @@ struct NowPlayingView: View {
                     Text("Smooth")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(theme.accent.opacity(0.8))
+                }
+                if app.thermalLimited {
+                    dot(theme)
+                    Text("Thermal guard")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Color(hex: "#C0533A"))
                 }
             }
 

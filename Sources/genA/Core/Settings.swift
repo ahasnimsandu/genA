@@ -77,6 +77,24 @@ enum SpatialProfile: String, Codable, CaseIterable, Identifiable {
         case .lateNight: return "Compressed dynamics so quiet detail stays audible."
         }
     }
+    /// Wet/dry amount for the HRTF room. Deliberately restrained: enough to
+    /// place the mix in a room, never enough to smear dialogue.
+    var reverb: Double {
+        switch self {
+        case .cinema: return 18
+        case .studio: return 6
+        case .ambience: return 26
+        case .lateNight: return 10
+        }
+    }
+    var rolloff: Double {
+        switch self {
+        case .cinema: return 1.35
+        case .studio: return 0.55
+        case .ambience: return 1.0
+        case .lateNight: return 0.8
+        }
+    }
     /// Targeted band trims applied on top of the user EQ when a profile is chosen.
     var trims: [Double] {
         switch self {
@@ -152,7 +170,7 @@ struct Settings: Codable, Equatable {
     var hideInspector: Bool = false
 
     // Playback
-    var upscale: UpscaleMode = .auto
+    var upscale: UpscaleMode = .maximum
     var interpolate: Bool = true
     var interpolationStrength: Double = 1.0
     var speed: Double = 1.0
@@ -160,12 +178,45 @@ struct Settings: Codable, Equatable {
     var shuffle: Bool = false
     var spatialAudio: Bool = true
     var spatialProfile: SpatialProfile = .cinema
+    var spatialStrength: Double = 1.0
+    var thermalProtection: Bool = true
     var eq: [Double] = Array(repeating: 0, count: 10)
     var preamp: Double = 0
     var spectrumTilt: SpectrumTilt = .natural
     var preferredVolume: Double = 0.8
+    var onlineMetadata: Bool = true
 
     static let `default` = Settings()
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        appearance = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
+        accent = try c.decodeIfPresent(String.self, forKey: .accent) ?? "Clay"
+        cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 20
+        glass = try c.decodeIfPresent(Double.self, forKey: .glass) ?? 0.72
+        backdrop = try c.decodeIfPresent(BackdropStyle.self, forKey: .backdrop) ?? .aurora
+        animateBackdrop = try c.decodeIfPresent(Bool.self, forKey: .animateBackdrop) ?? true
+        visualizer = try c.decodeIfPresent(VisualizerStyle.self, forKey: .visualizer) ?? .ribbon
+        typeTracking = try c.decodeIfPresent(Double.self, forKey: .typeTracking) ?? 0.02
+        hideInspector = try c.decodeIfPresent(Bool.self, forKey: .hideInspector) ?? false
+        upscale = try c.decodeIfPresent(UpscaleMode.self, forKey: .upscale) ?? .maximum
+        interpolate = try c.decodeIfPresent(Bool.self, forKey: .interpolate) ?? true
+        interpolationStrength = try c.decodeIfPresent(Double.self, forKey: .interpolationStrength) ?? 1.0
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1.0
+        loop = try c.decodeIfPresent(LoopMode.self, forKey: .loop) ?? .all
+        shuffle = try c.decodeIfPresent(Bool.self, forKey: .shuffle) ?? false
+        spatialAudio = try c.decodeIfPresent(Bool.self, forKey: .spatialAudio) ?? true
+        spatialProfile = try c.decodeIfPresent(SpatialProfile.self, forKey: .spatialProfile) ?? .cinema
+        spatialStrength = try c.decodeIfPresent(Double.self, forKey: .spatialStrength) ?? 1.0
+        thermalProtection = try c.decodeIfPresent(Bool.self, forKey: .thermalProtection) ?? true
+        eq = try c.decodeIfPresent([Double].self, forKey: .eq) ?? Array(repeating: 0, count: 10)
+        preamp = try c.decodeIfPresent(Double.self, forKey: .preamp) ?? 0
+        spectrumTilt = try c.decodeIfPresent(SpectrumTilt.self, forKey: .spectrumTilt) ?? .natural
+        preferredVolume = try c.decodeIfPresent(Double.self, forKey: .preferredVolume) ?? 0.8
+        onlineMetadata = try c.decodeIfPresent(Bool.self, forKey: .onlineMetadata) ?? true
+    }
 }
 
 final class SettingsStore {
@@ -173,8 +224,16 @@ final class SettingsStore {
 
     static func load() -> Settings {
         guard let data = UserDefaults.standard.data(forKey: key),
-              let settings = try? JSONDecoder().decode(Settings.self, from: data) else {
+              var settings = try? JSONDecoder().decode(Settings.self, from: data) else {
             return .default
+        }
+        // v1.1 turns the picture pipeline up to MetalFX 2× maximum once. The
+        // Studio switch can still return to Auto/Off, and the thermal guard
+        // drops it automatically when the Mac runs warm.
+        if !UserDefaults.standard.bool(forKey: "genA.maximumMigrated") {
+            settings.upscale = .maximum
+            UserDefaults.standard.set(true, forKey: "genA.maximumMigrated")
+            save(settings)
         }
         return settings
     }

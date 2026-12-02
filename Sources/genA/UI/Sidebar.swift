@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 final class SidebarHover: ObservableObject {
@@ -7,6 +8,7 @@ final class SidebarHover: ObservableObject {
 struct SidebarView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var metadata: MetadataStore
     @StateObject private var hoverState = SidebarHover()
 
     private var items: [MediaItem] {
@@ -17,6 +19,7 @@ struct SidebarView: View {
         let theme = app.theme
         VStack(alignment: .leading, spacing: 0) {
             header(theme)
+            homeRow(theme)
             searchField(theme)
             filterRow(theme)
                 .padding(.horizontal, 16)
@@ -57,6 +60,37 @@ struct SidebarView: View {
         .padding(.top, 36)
         .padding(.horizontal, 18)
         .padding(.bottom, 16)
+    }
+
+    private func homeRow(_ theme: Theme) -> some View {
+        Button {
+            app.goHome()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "house")
+                    .font(.system(size: 10, weight: .medium))
+                    .frame(width: 14)
+                Text("Home")
+                    .font(.system(size: 11.5, weight: app.home ? .semibold : .medium))
+                Spacer()
+                if !library.items.isEmpty {
+                    Text("\(library.items.count)")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(theme.muted.opacity(0.7))
+                }
+            }
+            .foregroundStyle(app.home ? theme.ink : theme.muted)
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(app.home ? theme.accent.opacity(0.10) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
     }
 
     private func searchField(_ theme: Theme) -> some View {
@@ -123,7 +157,10 @@ struct SidebarView: View {
                                theme: theme,
                                playing: app.engine.item?.id == item.id,
                                active: app.engine.item?.id == item.id,
-                               hovered: hoverState.id == item.id)
+                               hovered: hoverState.id == item.id,
+                               title: metadata.displayTitle(item),
+                               artist: metadata.displayArtist(item),
+                               poster: metadata.poster(for: item))
                         .onHover { hovering in
                             hoverState.id = hovering ? item.id : nil
                         }
@@ -211,11 +248,14 @@ struct LibraryRow: View {
     var playing: Bool
     var active: Bool
     var hovered: Bool
+    var title: String? = nil
+    var artist: String? = nil
+    var poster: NSImage? = nil
 
     var body: some View {
         HStack(spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
-                ArtworkView(item: item, corner: 7)
+                ArtworkView(item: item, corner: 7, override: poster)
                     .frame(width: 36, height: 36)
                 if playing {
                     Circle()
@@ -232,13 +272,13 @@ struct LibraryRow: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
+                Text(title ?? item.title)
                     .font(.system(size: 12, weight: playing ? .semibold : .regular))
                     .foregroundStyle(theme.ink)
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     MediaGlyph(item: item, color: theme.muted)
-                    Text(item.artist)
+                    Text(artist ?? item.artist)
                         .font(.system(size: 10))
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)

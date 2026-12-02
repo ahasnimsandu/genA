@@ -4,6 +4,29 @@ A quiet, fast macOS media player with Liquid Glass surfaces, a MetalFX picture
 pipeline, optical-flow motion smoothing, an HRTF listening stage, and a bespoke
 display face drawn entirely in vectors.
 
+Made by **Ahas** · Live for **IU**.
+
+## 1.1 — all formats, cooler silicon
+
+- **Every listed container can be opened.** files AVFoundation cannot demux or
+decode are imported with `ffprobe` and played from a cached `ffmpeg` remux or
+conversion. H.264/HEVC MKV is stream-copied; AV1/VP9/VP8 video is encoded with
+VideoToolbox; audio-only files keep the native `AVAudioFile` path.
+- **The conversion cache is bounded.** The two newest conversions are kept for
+instant replay; older caches and stale partial files are removed.
+- **Thermal guard.** macOS thermal pressure is watched. On `serious` or
+`critical` genA turns MetalFX and motion smoothing off, caps the render loop at
+30 fps, sends a local notification, and restores both automatically at
+`nominal`/`fair`.
+- **Full screen and input.** ⌃⌘F or the top-bar button toggles full screen;
+⌥←/⌥→ seek, ⌥↑/⌥↓ change volume; a horizontal trackpad scroll scrubs, a
+vertical scroll changes volume, and a double-click enters full screen.
+- **Library verification.** Studio → Verify library re-probes each file's real
+streams and corrects anything whose container lied about being audio or video.
+- **A wider spatial stage.** HRTF HQ headphones output, exponential distance
+roll-off, room presets, and an adjustable width amount; MetalFX Maximum uses
+2× reconstruction by default.
+
 genA is named for the generation of detail it tries to recover: the frame you
 did not have, the sound stage you did not record, the last few hundred lines of
 resolution your display was waiting for.
@@ -67,7 +90,8 @@ CVMetalTextureCache (zero copy, no readback)
   is already available; otherwise the current frame is presented untouched.
 - **Upscaling.** MetalFX spatial scaling is driven from the drawable size:
   `Auto` reconstructs only when the window is larger than the source,
-  `Maximum` always reconstructs at 2× (capped where sane).
+  `Maximum` always reconstructs at 2× (capped where sane). 1.1 starts from
+  Maximum, and drops to off when the thermal guard is active.
 - **Energy.** `MTKView` pauses when nothing is playing, and the interpolation
   path is skipped entirely when disabled.
 
@@ -78,8 +102,10 @@ Two paths, one spectrum.
 - **Audio files** run through `AVAudioEngine`:
   `player → timePitch → 10-band EQ → mixer → HRTF environment → main mixer`.
   The mixer downmixes to mono for the environment node, which spatialises with
-  `.HRTFHQ`; four profiles trim EQ and room geometry. Spectrum comes from a tap
-  on the main mixer.
+  `.HRTFHQ` into headphones, uses exponential distance roll-off, and adds a
+  profile-specific room preset. The Studio Width control scales the room and
+  roll-off together; four profiles trim EQ and room geometry. Spectrum comes
+  from a tap on the main mixer.
 - **Films** play through `AVPlayer` with spatialisation enabled and a
   post-effects `MTAudioProcessingTap` that only mirrors samples into the
   analyser. No second decode, no extra graph.
@@ -121,7 +147,14 @@ Scripts/build-app.sh release
 | Add media | ⇧⌘O |
 | Play / pause | Space |
 | Next / previous | ⌘→ / ⌘← |
+| Seek ±5 s | ⌥← / ⌥→ |
+| Volume ±5% | ⌥↑ / ⌥↓ |
+| Full screen | ⌃⌘F |
+| Mute | ⇧⌘M |
 | Toggle Studio | ⇧⌘S |
+
+Trackpad: horizontal two-finger scroll scrubs, vertical scroll changes volume,
+and double-click enters full screen.
 
 ---
 
@@ -134,11 +167,15 @@ Scripts/build-app.sh release
 - Video EQ and profile trims are not applied (see Sound above); audio files get
   the full chain.
 - The app is packaged with ad-hoc signing for local use, not notarised.
-- Only built and linked on this machine; the interactive playback path has not
-  been exercised here (no media selected, no screen interaction), so treat the
-  first launch as the real test.
-- `.mkv`/`.avi` support depends on what AVFoundation can demux on the installed
-  system.
+- Thermal protection uses macOS's public thermal-pressure state, not SMC
+temperature probes; a Mac can feel warm while the scheduler still reports
+`fair`. The guard only acts on `serious`/`critical`.
+- Conversion is still required for codecs AVFoundation cannot decode (AV1, VP9,
+WebM, most MKV audio). The first play of such a file waits for the hardware
+conversion; the cache makes later plays immediate. H.264/HEVC MKV is remuxed,
+not re-encoded.
+- `.mkv`/`.avi`/`.webm` support depends on the installed `ffmpeg`/`ffprobe`
+from Homebrew or a bundled copy.
 
 ## Layout
 
@@ -149,7 +186,8 @@ Sources/genA/
   Media/    MediaEngine, VideoRenderer, Shaders, SpectrumScan
   Sound/    SoundEngine, Spectrum, VideoAudioTap
   UI/       RootView, Sidebar, NowPlaying, Transport, Studio, Components,
-            Backdrop, Typeface
+            Backdrop, Typeface, PlaybackInput
+  Core/     ThermalGuard
 ```
 
-MIT licensed.
+MIT licensed. Made by Ahas · Live for IU.

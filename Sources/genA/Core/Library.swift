@@ -11,9 +11,11 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 final class LibraryStore: ObservableObject {
     @Published private(set) var items: [MediaItem] = []
     @Published private(set) var importStatus: String?
+    @Published private(set) var verificationStatus: String?
     @Published private(set) var totalDuration: Double = 0
 
     private var saveTask: DispatchWorkItem?
+    var onImport: (([MediaItem]) -> Void)?
 
     static let mediaExtensions: Set<String> = [
         "mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "alac", "ogg", "opus", "caf", "wma",
@@ -52,13 +54,18 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Mutation
 
-    func add(urls: [URL]) {
+    func add(urls: [URL], completion: (([MediaItem]) -> Void)? = nil) {
         let expanded = expand(urls)
-        guard !expanded.isEmpty else { return }
+        guard !expanded.isEmpty else {
+            DispatchQueue.main.async { completion?([]) }
+            return
+        }
         let known = Set(items.map(\.path))
         let fresh = expanded.filter { !known.contains($0.path) }
         guard !fresh.isEmpty else {
             setStatus(nil)
+            let existing = expanded.compactMap { url in items.first { $0.path == url.path } }
+            DispatchQueue.main.async { completion?(existing) }
             return
         }
         setStatus("Reading \(fresh.count) file\(fresh.count == 1 ? "" : "s")…")
@@ -77,6 +84,8 @@ final class LibraryStore: ObservableObject {
                 self.recount()
                 self.setStatus(nil)
                 self.persist()
+                self.onImport?(discovered)
+                completion?(discovered)
             }
         }
     }
@@ -85,6 +94,88 @@ final class LibraryStore: ObservableObject {
         items.removeAll { ids.contains($0.id) }
         recount()
         persist()
+    }
+
+    /// Re-probes every file's real streams instead of trusting its extension.
+    /// This is what catches a WebM that is actually audio, an MKV movie with
+    /// no video track, or a file whose duration changed after a re-encode.
+    func verifyLibrary(completion: ((Int) -> Void)? = nil) {
+        let snapshot = items
+        guard !snapshot.isEmpty else {
+            verificationStatus = "Nothing to verify"
+            completion?(0)
+            return
+        }
+        verificationStatus = "Verifying \(snapshot.count) file\(snapshot.count == 1 ? "" : "s")…"
+
+        Task.detached(priority: .utility) { [weak self] in
+            var corrections: [(UUID, MediaItem)] = []
+            for item in snapshot {
+                guard item.exists, let probed = await MediaProbe.probe(url: item.url) else { continue }
+                var fixed = item
+                var changed = false
+
+                if fixed.kind != probed.kind {
+                    fixed.kind = probed.kind
+                    changed = true
+                }
+                if abs(fixed.duration - probed.duration) > 0.75 {
+                    fixed.duration = probed.duration
+                    changed = true
+                }
+                if probed.width > 0, fixed.width != probed.width {
+                    fixed.width = probed.width
+                    changed = true
+                }
+                if probed.height > 0, fixed.height != probed.height {
+                    fixed.height = probed.height
+                    changed = true
+                }
+                if probed.frameRate > 0, abs(fixed.frameRate - probed.frameRate) > 0.1 {
+                    fixed.frameRate = probed.frameRate
+                    changed = true
+                }
+                if probed.sampleRate > 0, abs(fixed.sampleRate - probed.sampleRate) > 1 {
+                    fixed.sampleRate = probed.sampleRate
+                    changed = true
+                }
+                if probed.channels > 0, fixed.channels != probed.channels {
+                    fixed.channels = probed.channels
+                    changed = true
+                }
+                if fixed.artwork == nil, let artwork = probed.artwork {
+                    fixed.artwork = artwork
+                    changed = true
+                }
+                if !probed.codec.isEmpty, fixed.codec != probed.codec {
+                    fixed.codec = probed.codec
+                    changed = true
+                }
+                if probed.bitrate > 0, abs(fixed.bitrate - probed.bitrate) > 1000 {
+                    fixed.bitrate = probed.bitrate
+                    changed = true
+                }
+
+                if changed {
+                    corrections.append((fixed.id, fixed))
+                }
+            }
+
+            DispatchQueue.main.async {
+                guard let self else { return }
+                for (id, fixed) in corrections {
+                    if let index = self.items.firstIndex(where: { $0.id == id }) {
+                        self.items[index] = fixed
+                    }
+                }
+                self.recount()
+                if !corrections.isEmpty { self.persist() }
+                self.verificationStatus = corrections.isEmpty
+                    ? "Checked \(snapshot.count) · all streams match"
+                    : "Checked \(snapshot.count) · corrected \(corrections.count)"
+                completion?(corrections.count)
+            }
+        }
     }
 
     func refreshPalette(for id: UUID) {
@@ -168,7 +259,7 @@ enum MediaProbe {
             let duration = try await asset.load(.duration)
             if duration.seconds.isFinite { item.duration = max(0, duration.seconds) }
         } catch {
-            return nil
+            return await probeWithFFProbe(url)
         }
 
         if let metadata = try? await asset.load(.commonMetadata) {
@@ -198,7 +289,12 @@ enum MediaProbe {
         }
 
         var videoImage: CGImage?
-        if let track = try? await asset.loadTracks(withMediaType: .video).first {
+        let videoTrack = try? await asset.loadTracks(withMediaType: .video).first
+        let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first
+        let videoRate = (try? await videoTrack?.load(.nominalFrameRate)) ?? 0
+        let isAttachedArtwork = videoTrack != nil && audioTrack != nil && videoRate < 0.5
+
+        if let track = videoTrack, !isAttachedArtwork {
             item.kind = .video
             if let size = try? await track.load(.naturalSize),
                let transform = try? await track.load(.preferredTransform) {
@@ -222,7 +318,7 @@ enum MediaProbe {
                     item.artwork = data
                 }
             }
-        } else if let track = try? await asset.loadTracks(withMediaType: .audio).first {
+        } else if let track = audioTrack {
             item.kind = .audio
             if let descriptions = try? await track.load(.formatDescriptions),
                let first = descriptions.first {
@@ -236,7 +332,7 @@ enum MediaProbe {
                 item.bitrate = Double(rate)
             }
         } else {
-            return nil
+            return await probeWithFFProbe(url)
         }
 
         if item.artwork != nil {
@@ -248,6 +344,25 @@ enum MediaProbe {
             item.palette = PaletteEngine.fallback(title: item.title)
         }
 
+        return item
+    }
+
+    private static func probeWithFFProbe(_ url: URL) async -> MediaItem? {
+        guard let info = await FFProbe.probe(url: url) else { return nil }
+        var item = MediaItem(path: url.path)
+        if let title = info.title, !title.isEmpty { item.title = title }
+        if let artist = info.artist, !artist.isEmpty { item.artist = artist }
+        if let album = info.album, !album.isEmpty { item.album = album }
+        item.duration = max(0, info.duration)
+        item.kind = info.hasVideo ? .video : .audio
+        item.width = info.width
+        item.height = info.height
+        item.frameRate = info.frameRate
+        item.sampleRate = info.sampleRate
+        item.channels = info.channels
+        item.codec = info.hasVideo ? info.videoCodec : info.audioCodec
+        item.bitrate = info.bitrate
+        item.palette = PaletteEngine.fallback(title: item.title)
         return item
     }
 

@@ -13,6 +13,7 @@ struct StudioPanel: View {
                     pictureCard(theme)
                     soundCard(theme)
                     appearanceCard(theme)
+                    libraryCard(theme)
                     about(theme)
                 }
                 .padding(.horizontal, 14)
@@ -108,9 +109,11 @@ struct StudioPanel: View {
             Circle()
                 .fill(engine.upscaling ? theme.accent : theme.muted.opacity(0.45))
                 .frame(width: 5, height: 5)
-            Text(engine.upscaling
-                 ? "MetalFX is reconstructing this frame"
-                 : (app.settings.upscale == .off ? "Native passthrough" : "MetalFX ready when the window grows"))
+            Text(app.thermalLimited
+                 ? "Thermal guard · MetalFX paused until the Mac cools"
+                 : (engine.upscaling
+                    ? "MetalFX is reconstructing this frame"
+                    : (app.settings.upscale == .off ? "Native passthrough" : "MetalFX ready at maximum when needed")))
                 .font(.system(size: 9.5))
                 .foregroundStyle(theme.muted)
         }
@@ -148,6 +151,32 @@ struct StudioPanel: View {
                     .font(.system(size: 10))
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 10) {
+                    Text("Width")
+                        .font(.system(size: 10))
+                        .foregroundStyle(theme.muted)
+                        .frame(width: 52, alignment: .leading)
+                    InkSlider(value: $app.settings.spatialStrength,
+                              range: 0...1.5,
+                              accent: theme.accent,
+                              ink: theme.ink)
+                    Text(String(format: "%.2f×", app.settings.spatialStrength))
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(theme.muted)
+                        .frame(width: 32, alignment: .trailing)
+                }
+
+                HStack {
+                    Text("Thermal guard")
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.ink)
+                    Text("pause MetalFX when the Mac runs warm")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(theme.muted)
+                    Spacer()
+                    InkToggle(isOn: $app.settings.thermalProtection, accent: theme.accent, ink: theme.ink)
+                }
 
                 Hairline(color: theme.hairline)
 
@@ -293,14 +322,86 @@ struct StudioPanel: View {
         }
     }
 
+    private func libraryCard(_ theme: Theme) -> some View {
+        StudioCard(title: "Library", theme: theme) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Online details")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.ink)
+                        Text("Posters, cast and story from TVmaze, Wikipedia and Apple Music")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    InkToggle(isOn: $app.settings.onlineMetadata, accent: theme.accent, ink: theme.ink)
+                }
+
+                Button {
+                    app.refreshAllMetadata()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Refresh all details")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Spacer()
+                    }
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.ink.opacity(0.05)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!app.settings.onlineMetadata)
+                .opacity(app.settings.onlineMetadata ? 1 : 0.45)
+
+                Button {
+                    app.verifyLibrary()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Verify library")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Spacer()
+                    }
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.ink.opacity(0.05)))
+                }
+                .buttonStyle(.plain)
+
+                if let status = app.library.verificationStatus {
+                    Text(status)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
     private func about(_ theme: Theme) -> some View {
-        HStack(spacing: 8) {
-            Wordmark(size: 26, ink: theme.ink.opacity(0.75), accent: theme.accent.opacity(0.85))
-            Text("1.0 · MetalFX · \(ProcessInfo.processInfo.operatingSystemVersionString)")
-                .font(.system(size: 8.5, design: .monospaced))
-                .foregroundStyle(theme.muted.opacity(0.7))
-                .lineLimit(2)
-            Spacer()
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Wordmark(size: 26, ink: theme.ink.opacity(0.75), accent: theme.accent.opacity(0.85))
+                Text("1.1 · MetalFX · \(ProcessInfo.processInfo.operatingSystemVersionString)")
+                    .font(.system(size: 8.5, design: .monospaced))
+                    .foregroundStyle(theme.muted.opacity(0.7))
+                    .lineLimit(2)
+                Spacer()
+            }
+            Text("Made by Ahas")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(theme.ink.opacity(0.8))
+            Text("Live for IU")
+                .font(.system(size: 10.5, design: .serif))
+                .italic()
+                .foregroundStyle(theme.accent.opacity(0.9))
         }
         .padding(.horizontal, 4)
         .padding(.top, 6)

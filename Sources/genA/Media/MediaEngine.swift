@@ -18,8 +18,10 @@ final class MediaEngine: NSObject, ObservableObject {
     @Published private(set) var videoActive = false
     @Published private(set) var errorText: String?
     @Published private(set) var note: String = ""
+    @Published private(set) var preparing = false
     @Published private(set) var upscaling = false
     @Published private(set) var interpolating = false
+    @Published private(set) var thermalLimited = false
     @Published var volume: Double = 0.8 {
         didSet { applyVolume() }
     }
@@ -40,6 +42,7 @@ final class MediaEngine: NSObject, ObservableObject {
     private var spectrumMap: [[Float]] = []
     private var peakBands = [Float](repeating: 0, count: 64)
     private var preparedForPlayback = false
+    private var prepareToken = UUID()
 
     override init() {
         let device = MTLCreateSystemDefaultDevice()
@@ -86,6 +89,12 @@ final class MediaEngine: NSObject, ObservableObject {
     // MARK: Public state
 
     var hasItem: Bool { item != nil }
+
+    func setThermalLimited(_ limited: Bool) {
+        thermalLimited = limited
+        videoView.preferredFramesPerSecond = limited ? 30 : 120
+        renderer?.update(options: renderOptions())
+    }
 
     func apply(_ newSettings: Settings) {
         settings = newSettings
@@ -142,7 +151,7 @@ final class MediaEngine: NSObject, ObservableObject {
     }
 
     func togglePlay() {
-        guard let item else { return }
+        guard let item, !preparing else { return }
         if isPlaying {
             if item.kind == .audio {
                 sound?.pause()
@@ -210,10 +219,12 @@ final class MediaEngine: NSObject, ObservableObject {
             prepareAudio(media, autoplay: autoplay, startAt: startAt)
         }
         renderer?.update(options: renderOptions())
-        isPlaying = autoplay && errorText == nil && media.exists
+        isPlaying = false
     }
 
     private func stopCurrent() {
+        prepareToken = UUID()
+        preparing = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         videoOutput = nil
@@ -228,11 +239,33 @@ final class MediaEngine: NSObject, ObservableObject {
     }
 
     private func prepareAudio(_ media: MediaItem, autoplay: Bool, startAt: Double) {
+        let token = UUID()
+        prepareToken = token
+        preparing = true
+        note = "Preparing “\(media.title)”…"
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let prepared = await PlaybackTranscoder.prepare(media.url, kind: .audio)
+            DispatchQueue.main.async {
+                guard let self, self.prepareToken == token, self.item?.id == media.id else { return }
+                self.preparing = false
+                guard let prepared else {
+                    self.errorText = PlaybackTranscoder.failureMessage
+                    self.note = ""
+                    self.isPlaying = false
+                    return
+                }
+                self.note = prepared.transcoded ? "Converted for playback with FFmpeg" : ""
+                self.startAudio(media, source: prepared.url, autoplay: autoplay, startAt: startAt)
+            }
+        }
+    }
+
+    private func startAudio(_ media: MediaItem, source: URL, autoplay: Bool, startAt: Double) {
         let engine = SoundEngine(analyzer: spectrumAnalyzer)
         engine.onFinished = { [weak self] in self?.handleEnd() }
         sound = engine
         do {
-            try engine.load(url: media.url)
+            try engine.load(url: source)
             engine.apply(settings)
             engine.setVolume(volume)
             if autoplay {
@@ -240,7 +273,10 @@ final class MediaEngine: NSObject, ObservableObject {
             } else {
                 engine.seek(to: startAt, playing: false)
             }
-            note = engine.note ?? ""
+            if let engineNote = engine.note, !engineNote.isEmpty {
+                note = engineNote
+            }
+            isPlaying = autoplay
         } catch {
             errorText = "Couldn't open “\(media.title)”: \(error.localizedDescription)"
             isPlaying = false
@@ -248,11 +284,34 @@ final class MediaEngine: NSObject, ObservableObject {
     }
 
     private func prepareVideo(_ media: MediaItem, autoplay: Bool, startAt: Double) {
-        let asset = AVURLAsset(url: media.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let token = UUID()
+        prepareToken = token
+        preparing = true
+        note = "Preparing “\(media.title)”…"
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let prepared = await PlaybackTranscoder.prepare(media.url, kind: .video)
+            DispatchQueue.main.async {
+                guard let self, self.prepareToken == token, self.item?.id == media.id else { return }
+                self.preparing = false
+                guard let prepared else {
+                    self.errorText = PlaybackTranscoder.failureMessage
+                    self.note = ""
+                    self.isPlaying = false
+                    self.videoView.isPaused = true
+                    return
+                }
+                self.note = prepared.transcoded ? "Converted for playback with FFmpeg" : ""
+                self.startVideo(media, source: prepared.url, autoplay: autoplay, startAt: startAt)
+            }
+        }
+    }
+
+    private func startVideo(_ media: MediaItem, source: URL, autoplay: Bool, startAt: Double) {
+        let asset = AVURLAsset(url: source, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
         item.allowedAudioSpatializationFormats = settings.spatialAudio ? .monoStereoAndMultichannel : []
-        item.preferredForwardBufferDuration = 2
+        item.preferredForwardBufferDuration = 1
 
         let attributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -291,11 +350,11 @@ final class MediaEngine: NSObject, ObservableObject {
             }
         }
 
-        loadSpectrumMap(for: media)
+        isPlaying = autoplay
+        loadSpectrumMap(for: media, url: source)
     }
 
-    private func loadSpectrumMap(for media: MediaItem) {
-        let url = media.url
+    private func loadSpectrumMap(for media: MediaItem, url: URL) {
         Task.detached(priority: .utility) { [weak self] in
             let map = await SpectrumScan.scan(url: url)
             DispatchQueue.main.async {
@@ -308,7 +367,7 @@ final class MediaEngine: NSObject, ObservableObject {
     // MARK: Frames
 
     private func currentFrames() -> [VideoFrame] {
-        guard videoActive, let output = videoOutput, let currentItem = player.currentItem else { return [] }
+        guard videoActive, let output = videoOutput, player.currentItem != nil else { return [] }
         let now = player.currentTime().seconds
         guard now.isFinite, now >= 0 else { return [] }
 
@@ -377,8 +436,8 @@ final class MediaEngine: NSObject, ObservableObject {
 
     private func renderOptions() -> RenderOptions {
         RenderOptions(
-            upscale: settings.upscale,
-            interpolate: settings.interpolate,
+            upscale: thermalLimited ? .off : settings.upscale,
+            interpolate: thermalLimited ? false : settings.interpolate,
             playing: isPlaying && videoActive,
             strength: settings.interpolationStrength,
             frameInterval: frameInterval

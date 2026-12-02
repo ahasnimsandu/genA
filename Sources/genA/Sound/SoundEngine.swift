@@ -127,9 +127,16 @@ final class SoundEngine {
     private func attachEnvironment() {
         engine.attach(environment)
         environment.renderingAlgorithm = .HRTFHQ
+        environment.outputType = .headphones
         environment.outputVolume = 1
+        environment.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 2.0)
+        environment.distanceAttenuationParameters.distanceAttenuationModel = .exponential
         environment.distanceAttenuationParameters.referenceDistance = 1.8
-        environment.distanceAttenuationParameters.maximumDistance = 24
+        environment.distanceAttenuationParameters.rolloffFactor = 1.2
+        environment.distanceAttenuationParameters.maximumDistance = 30
+        environment.reverbParameters.enable = true
+        environment.reverbParameters.loadFactoryReverbPreset(.largeHall)
+        environment.reverbParameters.level = 1.5
 
         let mono = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)
         if let mono {
@@ -225,11 +232,26 @@ final class SoundEngine {
         engine.mainMixerNode.outputVolume = Float(settings.preferredVolume)
 
         if environmentAttached {
-            environment.renderingAlgorithm = settings.spatialAudio ? .HRTFHQ : .equalPowerPanning
+            let on = settings.spatialAudio
+            let intensity = max(0.0, min(1.5, settings.spatialStrength))
+            environment.renderingAlgorithm = on ? .HRTFHQ : .equalPowerPanning
+            environment.outputType = on ? .headphones : .auto
+
             let room = settings.spatialProfile.room
+            environment.distanceAttenuationParameters.distanceAttenuationModel = .exponential
             environment.distanceAttenuationParameters.referenceDistance = Float(1.2 + room.distance * 0.8)
-            environment.distanceAttenuationParameters.maximumDistance = 24
-            hrtfActive = settings.spatialAudio
+            environment.distanceAttenuationParameters.rolloffFactor = Float(settings.spatialProfile.rolloff * intensity)
+            environment.distanceAttenuationParameters.maximumDistance = 30
+
+            environment.reverbParameters.enable = on
+            switch settings.spatialProfile {
+            case .cinema: environment.reverbParameters.loadFactoryReverbPreset(.largeHall)
+            case .studio: environment.reverbParameters.loadFactoryReverbPreset(.mediumRoom)
+            case .ambience: environment.reverbParameters.loadFactoryReverbPreset(.mediumChamber)
+            case .lateNight: environment.reverbParameters.loadFactoryReverbPreset(.smallRoom)
+            }
+            environment.reverbParameters.level = on ? Float(settings.spatialProfile.reverb * intensity * 0.1) : -40
+            hrtfActive = on
         }
     }
 

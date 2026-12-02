@@ -203,6 +203,7 @@ struct ArtworkView: View {
     var item: MediaItem?
     var corner: CGFloat = 14
     var showsInitial = true
+    var override: NSImage? = nil
 
     private var palette: MediaPalette {
         item?.palette ?? MediaPalette.clay
@@ -216,7 +217,7 @@ struct ArtworkView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            if let image = ArtworkCache.shared.image(for: item) {
+            if let image = override ?? ArtworkCache.shared.image(for: item) {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
